@@ -15,9 +15,8 @@ env/
 .vscode/*
 !.vscode/settings.json
 
-# Archivos generados al ejecutar el pipeline (opcional: descomenta si preferís no versionarlos)
-# outputs/*.png
-# outputs/*.csv
+# Archivos generados al ejecutar el código (se regeneran con: python src/main.py)
+outputs/
 
 # Archivos del sistema
 .DS_Store
