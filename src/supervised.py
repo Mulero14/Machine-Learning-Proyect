@@ -20,14 +20,16 @@ TODO (Persona C):
 """
 
 import pandas as pd
+import numpy as np
+import matplotlib.pyplot as plt
 from sklearn.dummy import DummyClassifier
 from sklearn.ensemble import RandomForestClassifier
 from sklearn.linear_model import LogisticRegression
-from sklearn.model_selection import GridSearchCV, StratifiedKFold
+from sklearn.model_selection import GridSearchCV, StratifiedKFold, cross_validate
 from sklearn.pipeline import Pipeline
-from sklearn.tree import DecisionTreeClassifier
+from sklearn.tree import DecisionTreeClassifier, plot_tree
 
-from config import CV_FOLDS, RANDOM_STATE, TABLE_DIR
+from config import CV_FOLDS, FIG_DIR, RANDOM_STATE, TABLE_DIR
 from data_prep import build_preprocessor
 
 SCORING = "average_precision"
@@ -51,16 +53,16 @@ def get_models_and_grids() -> dict:
         "CART": (
             DecisionTreeClassifier(class_weight="balanced", random_state=RANDOM_STATE),
             {
-                "clf__max_depth": [3, 5, 8, 12],
+                "clf__max_depth": [3, 5, 8, 12, 16, 20, None],
                 "clf__min_samples_leaf": [20, 50, 100],
             },
         ),
         "RandomForest": (
             RandomForestClassifier(n_estimators=200, class_weight="balanced",
-                                   n_jobs=-1, random_state=RANDOM_STATE),
+                                   n_jobs=1, random_state=RANDOM_STATE),
             {
-                "clf__max_depth": [8, 12],
-                "clf__min_samples_leaf": [10, 30],
+                "clf__max_depth": [8, 12, 16, None],
+                "clf__min_samples_leaf": [5, 10, 30],
                 "clf__max_features": ["sqrt", 0.3],
             },
         ),
@@ -108,3 +110,100 @@ def train_models(X_train, y_train, num_cols, cat_cols, label: str = "base") -> d
 
     pd.DataFrame(rows).to_csv(TABLE_DIR / f"gridsearch_{label}.csv", index=False)
     return fitted
+
+
+def plot_cart_depth_sensitivity(
+    X_train,
+    y_train,
+    num_cols,
+    cat_cols,
+    depths=None,
+    min_samples_leaf: int = 50,
+) -> pd.DataFrame:
+    if depths is None:
+        depths = [1, 2, 3, 5, 8, 12, 16, 20, None]
+
+    cv = StratifiedKFold(n_splits=CV_FOLDS, shuffle=True, random_state=RANDOM_STATE)
+    records = []
+
+    for d in depths:
+        clf = DecisionTreeClassifier(
+            max_depth=d,
+            min_samples_leaf=min_samples_leaf,
+            class_weight="balanced",
+            random_state=RANDOM_STATE,
+        )
+        pipe = build_model_pipeline(clf, num_cols, cat_cols)
+        scores = cross_validate(
+            pipe,
+            X_train,
+            y_train,
+            cv=cv,
+            scoring=["average_precision", "roc_auc"],
+            return_train_score=True,
+            n_jobs=-1,
+        )
+        records.append({
+            "max_depth": "None" if d is None else d,
+            "train_pr_auc": scores["train_average_precision"].mean(),
+            "val_pr_auc_mean": scores["test_average_precision"].mean(),
+            "val_pr_auc_std": scores["test_average_precision"].std(),
+            "train_roc_auc": scores["train_roc_auc"].mean(),
+            "val_roc_auc_mean": scores["test_roc_auc"].mean(),
+        })
+
+    df_sens = pd.DataFrame(records)
+    df_sens.to_csv(TABLE_DIR / "e3_sensibilidad_cart.csv", index=False)
+
+    x_pos = np.arange(len(df_sens))
+    fig, ax = plt.subplots(figsize=(8.5, 4.8))
+    ax.plot(x_pos, df_sens["train_pr_auc"], marker="o", label="Train (PR-AUC)")
+    ax.errorbar(
+        x_pos,
+        df_sens["val_pr_auc_mean"],
+        yerr=df_sens["val_pr_auc_std"],
+        marker="s",
+        capsize=4,
+        label="Validación CV 5-fold (PR-AUC)",
+    )
+    ax.set_xticks(x_pos)
+    ax.set_xticklabels(df_sens["max_depth"].astype(str))
+    ax.set_title("Sensibilidad del CART a max_depth (sesgo vs. varianza)")
+    ax.set_xlabel("max_depth")
+    ax.set_ylabel("Average Precision (PR-AUC)")
+    ax.legend()
+    plt.tight_layout()
+    plt.savefig(FIG_DIR / "e3_sensibilidad_cart.png", dpi=150)
+    plt.close()
+    return df_sens
+
+
+def plot_shallow_cart(X_train, y_train, num_cols, cat_cols, max_depth: int = 3) -> None:
+    clf = DecisionTreeClassifier(
+        max_depth=max_depth,
+        min_samples_leaf=50,
+        class_weight="balanced",
+        random_state=RANDOM_STATE,
+    )
+    pipe = build_model_pipeline(clf, num_cols, cat_cols)
+    pipe.fit(X_train, y_train)
+
+    feature_names = pipe.named_steps["prep"].get_feature_names_out()
+    tree_model = pipe.named_steps["clf"]
+
+    fig, ax = plt.subplots(figsize=(20, 9))
+    plot_tree(
+        tree_model,
+        feature_names=feature_names,
+        class_names=["No contrata", "Contrata"],
+        filled=True,
+        rounded=True,
+        impurity=False,
+        proportion=True,
+        fontsize=9,
+        ax=ax,
+    )
+    ax.set_title(f"Árbol CART interpretativo (max_depth={max_depth})")
+    plt.tight_layout()
+    plt.savefig(FIG_DIR / f"cart_profundidad_{max_depth}.png", dpi=150)
+    plt.close()
