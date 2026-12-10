@@ -203,3 +203,14 @@ def profit_analysis(models:dict, X_train, y_train, X_test, y_test, best_name: st
         plt.close()
         return res
 
+
+    
+def _gains_curve(y_true, proba):
+
+    #Puntos al llamar en orden decreciente de probabilidad. Se calcula con roc_curve para tratar bien los empates.
+
+    y_true= np.asarray(y_true)
+    p, n= y_true.sum(), (1-y_true).sum()
+    fpr, tpr, _ = roc_curve(y_true, proba)
+    
+
