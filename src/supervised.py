@@ -6,22 +6,22 @@ Modelos comparados:
     accuracy no es una métrica válida con clases desequilibradas (acertaría ~89 % sin aprender).
   - Regresión Logística: modelo lineal, muy interpretable (coeficientes).
   - CART (árbol de decisión): no lineal e interpretable (se puede dibujar).
-  - Random Forest: conjunto de árboles, normalmente más preciso pero menos interpretable.
+  - Random Forest: conjunto de 200 árboles, normalmente más preciso pero menos interpretable.
 
 Hiperparámetros: se ajustan con GridSearchCV + validación cruzada estratificada de 5 particiones,
 SOLO con los datos de train. Métrica de selección: average precision (área bajo la curva
 precisión-recall), adecuada cuando la clase positiva es minoritaria (~11 %).
 
-TODO (Persona C):
-  - Revisar/ampliar las rejillas de hiperparámetros si da tiempo.
-  - Experimento E1: con vs sin 'duration'  -> clean_data(df, keep_duration=True).
-  - Experimento E2: con vs sin el segmento de K-Means como variable -> add_segment_feature().
-  - Experimento E3: sensibilidad del CART a max_depth (gráfico de la métrica frente a la profundidad).
+Experimentos (se lanzan desde main.py):
+  - E1: con vs. sin 'duration'  -> mide el tamaño de la fuga de información.
+  - E2: con vs. sin el segmento de K-Means como variable -> add_segment_feature().
+  - E3: sensibilidad del CART a max_depth -> plot_cart_depth_sensitivity() (sesgo vs. varianza).
+Además, plot_shallow_cart() dibuja un árbol de profundidad 3 para interpretar las reglas.
 """
 
-import pandas as pd
-import numpy as np
 import matplotlib.pyplot as plt
+import numpy as np
+import pandas as pd
 from sklearn.dummy import DummyClassifier
 from sklearn.ensemble import RandomForestClassifier
 from sklearn.linear_model import LogisticRegression
@@ -30,9 +30,10 @@ from sklearn.pipeline import Pipeline
 from sklearn.tree import DecisionTreeClassifier, plot_tree
 
 from config import CV_FOLDS, FIG_DIR, RANDOM_STATE, TABLE_DIR
-from data_prep import build_preprocessor
+from data_prep import build_preprocessor, clean_feature_name
 
 SCORING = "average_precision"
+CART_DEPTHS = [1, 2, 3, 5, 8, 12, 16, 20, None]   # profundidades probadas en el experimento E3
 
 
 def get_models_and_grids() -> dict:
@@ -58,6 +59,7 @@ def get_models_and_grids() -> dict:
             },
         ),
         "RandomForest": (
+            # n_jobs=1 porque GridSearchCV ya reparte el trabajo entre los núcleos del ordenador
             RandomForestClassifier(n_estimators=200, class_weight="balanced",
                                    n_jobs=1, random_state=RANDOM_STATE),
             {
@@ -69,10 +71,10 @@ def get_models_and_grids() -> dict:
     }
 
 
-def build_model_pipeline(model, num_cols, cat_cols) -> Pipeline:
+def build_model_pipeline(model, num_cols, cat_cols, scale_numeric: bool = True) -> Pipeline:
     """Pipeline = preprocesado (ajustado solo con train) + clasificador."""
     return Pipeline([
-        ("prep", build_preprocessor(num_cols, cat_cols)),
+        ("prep", build_preprocessor(num_cols, cat_cols, scale_numeric=scale_numeric)),
         ("clf", model),
     ])
 
@@ -112,39 +114,27 @@ def train_models(X_train, y_train, num_cols, cat_cols, label: str = "base") -> d
     return fitted
 
 
-def plot_cart_depth_sensitivity(
-    X_train,
-    y_train,
-    num_cols,
-    cat_cols,
-    depths=None,
-    min_samples_leaf: int = 50,
-) -> pd.DataFrame:
-    if depths is None:
-        depths = [1, 2, 3, 5, 8, 12, 16, 20, None]
-
+def plot_cart_depth_sensitivity(X_train, y_train, num_cols, cat_cols, min_samples_leaf: int = 50) -> pd.DataFrame:
+    """
+    Experimento E3: cómo cambia el CART al aumentar su profundidad (max_depth).
+    Para cada profundidad se calcula la PR-AUC en train y en validación cruzada:
+      - poca profundidad -> train y validación bajos (sesgo alto, el árbol es demasiado simple),
+      - mucha profundidad -> train sigue subiendo pero validación se estanca (varianza alta,
+        el árbol memoriza el train = sobreajuste).
+    Guarda la tabla y el gráfico.
+    """
     cv = StratifiedKFold(n_splits=CV_FOLDS, shuffle=True, random_state=RANDOM_STATE)
     records = []
 
-    for d in depths:
-        clf = DecisionTreeClassifier(
-            max_depth=d,
-            min_samples_leaf=min_samples_leaf,
-            class_weight="balanced",
-            random_state=RANDOM_STATE,
-        )
-        pipe = build_model_pipeline(clf, num_cols, cat_cols)
-        scores = cross_validate(
-            pipe,
-            X_train,
-            y_train,
-            cv=cv,
-            scoring=["average_precision", "roc_auc"],
-            return_train_score=True,
-            n_jobs=-1,
-        )
+    for depth in CART_DEPTHS:
+        tree = DecisionTreeClassifier(max_depth=depth, min_samples_leaf=min_samples_leaf,
+                                      class_weight="balanced", random_state=RANDOM_STATE)
+        pipe = build_model_pipeline(tree, num_cols, cat_cols)
+        scores = cross_validate(pipe, X_train, y_train, cv=cv,
+                                scoring=["average_precision", "roc_auc"],
+                                return_train_score=True, n_jobs=-1)
         records.append({
-            "max_depth": "None" if d is None else d,
+            "max_depth": "None" if depth is None else depth,
             "train_pr_auc": scores["train_average_precision"].mean(),
             "val_pr_auc_mean": scores["test_average_precision"].mean(),
             "val_pr_auc_std": scores["test_average_precision"].std(),
@@ -155,17 +145,12 @@ def plot_cart_depth_sensitivity(
     df_sens = pd.DataFrame(records)
     df_sens.to_csv(TABLE_DIR / "e3_sensibilidad_cart.csv", index=False)
 
+    # Gráfico: PR-AUC en train y en validación (con su desviación) frente a la profundidad
     x_pos = np.arange(len(df_sens))
     fig, ax = plt.subplots(figsize=(8.5, 4.8))
     ax.plot(x_pos, df_sens["train_pr_auc"], marker="o", label="Train (PR-AUC)")
-    ax.errorbar(
-        x_pos,
-        df_sens["val_pr_auc_mean"],
-        yerr=df_sens["val_pr_auc_std"],
-        marker="s",
-        capsize=4,
-        label="Validación CV 5-fold (PR-AUC)",
-    )
+    ax.errorbar(x_pos, df_sens["val_pr_auc_mean"], yerr=df_sens["val_pr_auc_std"],
+                marker="s", capsize=4, label="Validación CV 5-fold (PR-AUC)")
     ax.set_xticks(x_pos)
     ax.set_xticklabels(df_sens["max_depth"].astype(str))
     ax.set_title("Sensibilidad del CART a max_depth (sesgo vs. varianza)")
@@ -179,30 +164,22 @@ def plot_cart_depth_sensitivity(
 
 
 def plot_shallow_cart(X_train, y_train, num_cols, cat_cols, max_depth: int = 3) -> None:
-    clf = DecisionTreeClassifier(
-        max_depth=max_depth,
-        min_samples_leaf=50,
-        class_weight="balanced",
-        random_state=RANDOM_STATE,
-    )
-    pipe = build_model_pipeline(clf, num_cols, cat_cols)
+    """
+    Dibuja un árbol CART poco profundo (por defecto 3 niveles) para interpretar sus reglas.
+    Las variables numéricas NO se escalan aquí, para que los cortes se lean en sus unidades
+    reales (p. ej. "nr.employed <= 5088"). Al árbol la escala no le afecta.
+    """
+    tree = DecisionTreeClassifier(max_depth=max_depth, min_samples_leaf=50,
+                                  class_weight="balanced", random_state=RANDOM_STATE)
+    pipe = build_model_pipeline(tree, num_cols, cat_cols, scale_numeric=False)
     pipe.fit(X_train, y_train)
 
-    feature_names = pipe.named_steps["prep"].get_feature_names_out()
-    tree_model = pipe.named_steps["clf"]
+    feature_names = [clean_feature_name(n) for n in pipe.named_steps["prep"].get_feature_names_out()]
 
     fig, ax = plt.subplots(figsize=(20, 9))
-    plot_tree(
-        tree_model,
-        feature_names=feature_names,
-        class_names=["No contrata", "Contrata"],
-        filled=True,
-        rounded=True,
-        impurity=False,
-        proportion=True,
-        fontsize=9,
-        ax=ax,
-    )
+    plot_tree(pipe.named_steps["clf"], feature_names=feature_names,
+              class_names=["No contrata", "Contrata"], filled=True, rounded=True,
+              impurity=False, proportion=True, precision=2, fontsize=10, ax=ax)
     ax.set_title(f"Árbol CART interpretativo (max_depth={max_depth})")
     plt.tight_layout()
     plt.savefig(FIG_DIR / f"cart_profundidad_{max_depth}.png", dpi=150)

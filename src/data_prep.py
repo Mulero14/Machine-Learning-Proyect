@@ -112,19 +112,37 @@ def split_data(df: pd.DataFrame):
     return X_train, X_test, y_train, y_test
 
 
-def build_preprocessor(num_cols, cat_cols) -> ColumnTransformer:
+def build_preprocessor(num_cols, cat_cols, scale_numeric: bool = True) -> ColumnTransformer:
     """
     Transformador de columnas que se ajusta SOLO con los datos de entrenamiento
     (va dentro de un Pipeline, así que en la validación cruzada se reajusta en cada partición).
       - Numéricas: StandardScaler (necesario para Regresión Logística y K-Means;
         a los árboles no les afecta, por eso podemos usar el mismo preprocesado para todos).
+        Con scale_numeric=False se dejan en su escala original (solo para dibujar el árbol
+        CART con valores legibles, p. ej. "nr.employed <= 5088" en vez de "<= -1,09").
       - Categóricas: OneHotEncoder (las categorías no tienen orden).
         handle_unknown="ignore" evita errores si en test aparece una categoría no vista en train.
     No hace falta imputar: tras la limpieza no quedan valores NaN.
     """
+    num_step = StandardScaler() if scale_numeric else "passthrough"
     return ColumnTransformer(
         transformers=[
-            ("num", StandardScaler(), num_cols),
+            ("num", num_step, num_cols),
             ("cat", OneHotEncoder(handle_unknown="ignore", sparse_output=False), cat_cols),
         ]
     )
+
+
+def clean_feature_name(name: str) -> str:
+    """
+    Convierte los nombres que genera el preprocesado en nombres legibles para gráficos y tablas:
+      'num__age'      -> 'age'
+      'cat__job_student' -> 'job = student'
+    """
+    if name.startswith("num__"):
+        return name[len("num__"):]
+    name = name[len("cat__"):]
+    for col in CAT_COLS + ["segmento"]:
+        if name.startswith(col + "_"):
+            return f"{col} = {name[len(col) + 1:]}"
+    return name
