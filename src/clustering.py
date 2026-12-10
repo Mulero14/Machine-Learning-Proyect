@@ -26,6 +26,7 @@ import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 import seaborn as sns
+from scipy.stats import chi2_contingency
 from sklearn.cluster import KMeans
 from sklearn.decomposition import PCA
 from sklearn.metrics import silhouette_score
@@ -77,6 +78,15 @@ def choose_k(X_train: pd.DataFrame) -> int:
 
     best_k = list(K_VALUES)[int(np.argmax(silhouettes))]
     print(f"Mejor k por silhouette: {best_k}")
+
+    reduccion= [np.nan]+[100*(inertias[i-1]-inertias[i])/inertias[i-1] for i in range(1, len(inertias))]
+
+    pd.DataFrame({
+        "k":list(K_VALUES),
+        "inercia":inertias,
+        "reduccion_inercia_pct":reduccion,
+        "silhouette": silhouettes
+    }).to_csv(TABLE_DIR/"seleccion_k.csv", index=False)
 
     fig, axes = plt.subplots(1, 2, figsize=(11, 4))
     axes[0].plot(list(K_VALUES), inertias, marker="o")
@@ -134,6 +144,24 @@ def summarize_segments(X_train: pd.DataFrame, y_train: pd.Series, clusters_train
     for col in CLUSTER_CAT_COLS:
         summary[f"{col}_mas_frecuente"] = df.groupby("segmento")[col].agg(lambda s: s.mode().iloc[0])
 
+    # Perfil ampliado: edad (cuartiles) y porcentaje de cada categoría relevante dentro del segmento
+    summary["edad_q1"]= df.groupby("segmento")["age"].quantile(0.25)
+    summary["edad_q1"]= df.groupby("segmento")["age"].quantile(0.75)
+
+    for col, val, name in[
+        ("housing", "yes", "pct_hipoteca"),
+        ("loan", "yes", "pct_prestamo_personal"),
+        ("marital", "married", "pct_casado"),
+        ("marital", "single", "pct_soltero"),
+        ("education", "university.degree", "pct_universitario"),
+        ("job", "blue-collar", "pct_blue_collar"),
+        ("job", "admin.", "pct_admin"),
+        ("job", "technician", "pct_technician"),
+        ("job", "retired", "pct_retired"),
+        ("job", "student", "pct_student"),
+    ]:
+        summary[name]= df.groupby("segmento"[col].apply(lambda s, v=val: (s==v).mean()))
+
     summary.to_csv(TABLE_DIR / "resumen_segmentos.csv")
     print(summary[["n_clientes", "tasa_contratacion", "edad_media", "pct_contactado_antes"]].round(3))
     return summary
@@ -148,3 +176,44 @@ def run_segmentation(X_train, X_test, y_train):
     plot_pca_2d(seg, X_train, clusters_train)
     summarize_segments(X_train, y_train, clusters_train)
     return clusters_train, clusters_test
+
+#función completa (tasas por segmento en train y test + chi-cuadrado)
+def segemnt_rates(clusters_train, y_train, clusters_test, y_test) -> pd.DataFrame:
+    tr=pd.DataFrame({"segmento":np.asarray(clusters_train), "target":np.asarray(y_train)})
+    te=pd.DataFrame({"segmento":np.asarray(clusters_test), "target":np.asarray(y_test)})
+
+    out=pd.DataFrame({
+        "n_train": tr.groupby("segmento").size(),
+        "tasa_train": tr.groupby("segmento")["target"].mean(),
+        "n_test": te.groupby("segmento").size(),
+        "tasa_test": te.groupby("segmento")["target"].mean(),
+    })
+
+    chi2_rows=[]
+    for nombre, d in[("train", tr), ("test", te)]:
+        chi2, p, dof, _=chi2_contingency(pd.crosstab(d["segmento"], d["target"]))
+        chi2_rows.append({"conjunto":nombre, "chi2":chi2, "gl":dof, "p_valor":p})
+
+    chi2_df=pd.DataFrame(chi2_rows)
+
+    out.to_csv(TABLE_DIR/"tasas_segmentos_train_test.csv")
+    chi2_df.to_csv(TABLE_DIR/"chi2_segmentos.csv", index=False)
+    print(out.round(3))
+    print(chi2_df.to_string(index=False))
+
+    #Figura: tasa por segmento (train y test) frente a la tasa media
+    x= np.arange(len(out))
+    w=0.38
+    plt.figure(figsize=(7,4.2))
+    plt.bar(x-w/2, out["tasa_train"]*100, w, label="Train")
+    plt.bar(x+w/2, out["tasa_train"]*100, w, label="Test")
+    plt.axhline(tr["target"].mean()*100, color="red", linestyle="--", linewidth=1,
+                label=f"Media({tr['target'].mean()*100:.1f} %)")
+    plt.xticks(x,[f"Segmento {i}" for i in out.index])
+    plt.ylabel("% de clientes que contratan")
+    plt.title("Tasa de contratacion por segmento de K-Means")
+    plt.legend()
+    plt.tight_layout()
+    plt.savefig(FIG_DIR / "tasas_segmentos.png", dpi=150)
+    plt.close()
+    return out

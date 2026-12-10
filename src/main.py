@@ -15,9 +15,9 @@ import pandas as pd
 
 from config import RANDOM_STATE, TABLE_DIR, make_output_dirs
 from data_prep import CAT_COLS, NUM_COLS, clean_data, load_data, split_data
-from clustering import run_segmentation
+from clustering import run_segmentation, segment_rates
 from supervised import (add_segment_feature, plot_cart_depth_sensitivity, plot_cart_depth_sensitivity, plot_shallow_cart, train_models)
-from evaluation import evaluate_models, plot_confusion, plot_curves
+from evaluation import evaluate_models, plot_confusion, plot_curves, run_business_analysis
 
 np.random.seed(RANDOM_STATE)
 
@@ -34,6 +34,7 @@ def main() -> None:
 
     print("\n=== 3. Segmentación (K-Means) ===")
     clusters_train, clusters_test = run_segmentation(X_train, X_test, y_train)
+    segment_rates(clusters_train, y_train, clusters_test, y_test)
 
     print("\n=== 4. Modelos supervisados (GridSearchCV en train) ===")
     models_base = train_models(X_train, y_train, NUM_COLS, CAT_COLS, label="base")
@@ -43,7 +44,10 @@ def main() -> None:
     plot_curves(models_base, X_test, y_test, label="base")
     plot_confusion(models_base, X_test, y_test, label="base")
 
-    # TODO (Persona C): experimentos E1 (duration), E2 (segmento como variable) y E3 (sensibilidad CART)
+    run_business_analysis(models_base, X_train, y_train, X_test, y_test, label="base")
+
+    #TODO PERSONA C: experimentos E1 (duration), E2 (segmento como variable) y E3 (sensibilidad CART)
+
 
     #Experimento E1 (con vs sin duration)
     print("\n=== 6. Experimento E1: con vs sin 'duration' ===")
