@@ -212,5 +212,107 @@ def _gains_curve(y_true, proba):
     y_true= np.asarray(y_true)
     p, n= y_true.sum(), (1-y_true).sum()
     fpr, tpr, _ = roc_curve(y_true, proba)
+    return (tpr*p+fpr*n)/(p+n), tpr
+
+def plot_cumulative_gains(models: dict, X_test, y_test, label: str="base") -> pd.DataFrame:
+    #Curva de ganacia acumulada de cada modelo y tabla con el % de contrataciones captado
+    y_test= np.asarray(y_test)
+    base= y_test.mean()
+
+    fig, ax= plt.subplots(figsize=(7,5))
+    rows=[]
+    for name, pipe in models.item():
+        if name=="Dummy":
+            continue
+        x,y=_gains_curve(y_test, pipe.predict_proba(X_test)[:,1])
+        ax.plot(100*x, 100*y, label=name)
+        row={"Modelo":name}
+        for g in GAIN_POINTS:
+            row[f"Top_{int(g*100)}%"]= 100*float(np.interp(g,x,y))
+        rows.append(row)
+
+    ax.plot([0, 100], [0, 100], color="gray", linestyle="--", label="Azar")
+    ax.plot([0, 100 * base, 100], [0, 100, 100], color="black", linestyle=":", label="Modelo perfecto")
+    ax.set(title="Curva de ganancia acumulada (test)", xlabel="% de clientes llamados (ordenados por probabilidad)",
+           ylabel="% de contrataciones captadas", xlim=(0, 100), ylim=(0, 101))
+    ax.legend(loc="lower right")
+    plt.tight_layout()
+    plt.savefig(FIG_DIR / f"curva_ganancia_acumulada_{label}.png", dpi=150)
+    plt.close()
+
+    gains = pd.DataFrame(rows).set_index("Modelo")
+    gains.to_csv(TABLE_DIR / f"ganancia_acumulada_{label}.csv")
+    print("\n% de contrataciones captadas llamando al top X % de clientes (test):")
+    print(gains.round(1).to_string())
+    return gains
+
+#INTERPRETACION DE LOS MODELOS
+def _clean_feature_name(name: str) -> str:
+
+    #limpiar los nombres (num__age -> age)....
+
+    if name.startswith("num__"):
+        return name[len("num__"):]
+    name = name[len("cat__"):]
+    for col in ["job", "marital", "education", "housing", "loan", "contact", "month", "day_of_week", "poutcome"]:
+        if name.startswith(col + "_"):
+            return f"{col} = {name[len(col) + 1:]}"
+    return name
     
 
+def interpret_logreg(pipe, top: int = 10, label: str = "base") -> pd.DataFrame:
+
+    #coeficientes de la regresion logistica. Un coeficiente positivo aumenta la probabilidad de contratar
+    
+    names = [_clean_feature_name(n) for n in pipe.named_steps["prep"].get_feature_names_out()]
+    coefs = pipe.named_steps["clf"].coef_[0]
+    df = pd.DataFrame({"variable": names, "coeficiente": coefs, "odds_ratio": np.exp(coefs)})
+    df = df.sort_values("coeficiente", ascending=False).reset_index(drop=True)
+    df.to_csv(TABLE_DIR / f"logreg_coeficientes_{label}.csv", index=False)
+
+    sel = pd.concat([df.head(top), df.tail(top)])
+    fig, ax = plt.subplots(figsize=(8, 6.5))
+    ax.barh(sel["variable"][::-1], sel["coeficiente"][::-1],
+            color=["tab:red" if c < 0 else "tab:blue" for c in sel["coeficiente"][::-1]])
+    ax.axvline(0, color="black", linewidth=0.8)
+    ax.set(title=f"Regresión Logística: {top} coeficientes más positivos y {top} más negativos",
+           xlabel="Coeficiente (azul: aumenta la probabilidad de contratar)")
+    plt.tight_layout()
+    plt.savefig(FIG_DIR / f"logreg_coeficientes_{label}.png", dpi=150)
+    plt.close()
+    print(f"\nRegresión Logística: coeficientes más positivos\n{df.head(top).round(3).to_string(index=False)}")
+    print(f"\nRegresión Logística: coeficientes más negativos\n{df.tail(top).round(3).to_string(index=False)}")
+    return df
+
+def interpret_rf_permutation(pipe, X_test, y_test, n_repeats: int = 10, label: str = "base") -> pd.DataFrame:
+
+    #importancia por permutacion del Random Forest sobre test
+    
+    r = permutation_importance(pipe, X_test, y_test, scoring="average_precision",
+                               n_repeats=n_repeats, random_state=RANDOM_STATE, n_jobs=1)
+    df = pd.DataFrame({
+        "variable": X_test.columns,
+        "caida_PR_AUC_media": r.importances_mean,
+        "desv": r.importances_std,
+    }).sort_values("caida_PR_AUC_media", ascending=False).reset_index(drop=True)
+    df.to_csv(TABLE_DIR / f"rf_importancia_permutacion_{label}.csv", index=False)
+
+    fig, ax = plt.subplots(figsize=(7.5, 5.5))
+    d = df[::-1]
+    ax.barh(d["variable"], d["caida_PR_AUC_media"], xerr=d["desv"], color="tab:green")
+    ax.set(title="Random Forest: importancia por permutación (test)",
+           xlabel="Caída media de la PR-AUC al barajar la variable")
+    plt.tight_layout()
+    plt.savefig(FIG_DIR / f"rf_importancia_permutacion_{label}.png", dpi=150)
+    plt.close()
+    print(f"\nRandom Forest: importancia por permutación\n{df.round(4).to_string(index=False)}")
+    return df
+
+def run_business_analysis(models: dict, X_train, y_train, X_test, y_test, label: str = "base") -> None:
+
+    #ejecuta el analisis de umbral con costes, la curva de ganancia y la interpretación de modelos
+    
+    profit_analysis(models, X_train, y_train, X_test, y_test, label=label)
+    plot_cumulative_gains(models, X_test, y_test, label=label)
+    interpret_logreg(models["LogReg"], label=label)
+    interpret_rf_permutation(models["RandomForest"], X_test, y_test, label=label)
