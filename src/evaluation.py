@@ -8,7 +8,7 @@ Métricas:
   - Precisión, recall y F1 con el umbral por defecto (0,5).
   - El accuracy se muestra solo para enseñar que es engañoso (el Dummy saca ~89 %).
 
-Análisis de negocio
+Análisis de negocio (Persona B; cambios marcados en el código con '<<< NUEVO'):
   - profit_analysis(): umbral de decisión con costes. El umbral se ELIGE con predicciones
     out-of-fold sobre train (el test no se usa para decidir nada) y se EVALÚA en test.
   - plot_cumulative_gains(): curva de ganancia acumulada ("llamando al X % de clientes se capta el
@@ -22,11 +22,11 @@ se tengan; solo importa la proporción beneficio/coste.
 """
 
 import matplotlib.pyplot as plt
-import numpy as np
+import numpy as np  # <<< NUEVO (Persona B)
 import pandas as pd
-from sklearn.base import clone
-from sklearn.inspection import permutation_importance
-from sklearn.model_selection import StratifiedGroupKFold, cross_val_predict
+from sklearn.base import clone  # <<< NUEVO (Persona B)
+from sklearn.inspection import permutation_importance  # <<< NUEVO (Persona B)
+from sklearn.model_selection import StratifiedKFold  # <<< NUEVO (Persona B)
 from sklearn.metrics import (
     ConfusionMatrixDisplay,
     PrecisionRecallDisplay,
@@ -37,19 +37,20 @@ from sklearn.metrics import (
     precision_score,
     recall_score,
     roc_auc_score,
+    roc_curve,  # <<< NUEVO (Persona B)
 )
 
-from config import CV_FOLDS, FIG_DIR, RANDOM_STATE, TABLE_DIR
+from config import CV_FOLDS, FIG_DIR, RANDOM_STATE, TABLE_DIR  # <<< NUEVO (Persona B): CV_FOLDS, RANDOM_STATE
 
-#Constantes del analisis de coster y de la curva de ganancia
-#Costes ilustrativos: una llamada cuesta 1 y cada depósito contratado aporta 5
-#Con estos valores, para que llamar a un cliente sea rentable hace falta una probabilidad de éxito > 1/5=20
-#Por encima de la tasa base (11,3%): llamar a todos pierde dinero y el modelo aporta valor
-COST_PER_CALL=1.0
-BENEFTI_PER_SUBSCRIPTION=5.0
-BENEFIT_RATIOS=[3,5,10] #analisis de sensibilidad beneficio/coste
-GAIN_POINTS= [0.10, 0.20, 0.30, 0.40, 0.50] #porcentaje de clientes llamados que se tabulan
-THRESHOLDS = np.round(np.arrange(0.01, 1.00, 0.01), 2)
+# constantes del análisis de costes y de la curva de ganancia
+# Costes ilustrativos: una llamada cuesta 1 y cada depósito contratado aporta 5.
+# Con estos valores, para que llamar a un cliente compense hace falta una probabilidad de éxito > 1/5 = 20 %,
+# por encima de la tasa base (11,3 %): llamar a todos pierde dinero y el modelo aporta valor.
+COST_PER_CALL = 1.0
+BENEFIT_PER_SUBSCRIPTION = 5.0
+BENEFIT_RATIOS = [3, 5, 10]   # análisis de sensibilidad: beneficio / coste
+GAIN_POINTS = [0.10, 0.20, 0.30, 0.40, 0.50]   # % de clientes llamados que se tabulan
+THRESHOLDS = np.round(np.arange(0.01, 1.00, 0.01), 2)
 
 
 
@@ -102,42 +103,61 @@ def plot_confusion(models: dict, X_test, y_test, label: str = "base") -> None:
     plt.savefig(FIG_DIR / f"matrices_confusion_{label}.png", dpi=150)
     plt.close()
 
-def _profit(y_true, called, benefit: float, cost: float) -> float:
-    #BENEFICIO NETO= BENEFICIO*CONTRATACIONES CAPTADAS - COSTE*LLAMADAS REALIZADAS
-    y_true= np.asarray(y_true)
-    called=np.asarray(called, dtype=bool)
-    return benefit*y_true[called].sum()-cost*called.sum()
 
-def _profit_curve(y_true,proba, benefit:float, cost:float) -> np.ndarray:
-    #Beneficio neto para cada umbral de THRESHOLDS (se llama a quien tenga proba >= umbral)
-    return np.array([_profit(y_true, proba>=t, benefit, cost) for t in THRESHOLDS])
+
+# Umbral de decisión con costes
+
+def _profit(y_true, called, benefit: float, cost: float) -> float:
+    """Beneficio neto = beneficio * contrataciones captadas - coste * llamadas realizadas."""
+    y_true = np.asarray(y_true)
+    called = np.asarray(called, dtype=bool)
+    return benefit * y_true[called].sum() - cost * called.sum()
+
+
+def _profit_curve(y_true, proba, benefit: float, cost: float) -> np.ndarray:
+    """Beneficio neto para cada umbral de THRESHOLDS (se llama a quien tenga proba >= umbral)."""
+    return np.array([_profit(y_true, proba >= t, benefit, cost) for t in THRESHOLDS])
+
 
 def _oof_proba(pipe, X_train, y_train) -> np.ndarray:
-    #Probabilidades out-of-fold en train: cada cliente se puntúa con un modelo que no lo ha visto
-    cv= StratifiedGroupKFold(n_splits=CV_FOLDS, shuffle=True, random_state=RANDOM_STATE)
-    return cross_val_predict(clone(pipe), X_train, y_train, cv=cv, method="predict_proba", n_jobs=1)[:,1]
+    """Probabilidades out-of-fold en train: cada cliente se puntúa con un modelo que no lo ha visto."""
+    cv = StratifiedKFold(n_splits=CV_FOLDS, shuffle=True, random_state=RANDOM_STATE)
+    y_arr = np.asarray(y_train)
+    oof = np.zeros(len(y_arr))
+    for idx_fit, idx_val in cv.split(X_train, y_arr):
+        modelo = clone(pipe).fit(X_train.iloc[idx_fit], y_arr[idx_fit])
+        oof[idx_val] = modelo.predict_proba(X_train.iloc[idx_val])[:, 1]
+    return oof
 
-def profit_analysis(models:dict, X_train, y_train, X_test, y_test, best_name: str="RandomForest", benefit:float=BENEFTI_PER_SUBSCRIPTION, cost:float=COST_PER_CALL, label:str="base") -> pd.DataFrame:
-    #ANALISIS DEL UMBRAR CON COSTES
-    # 1. para cada modelo se eligen el umbral que maximiza el beneficio neto con predicciones oof en TRAIN
-    # 2. se aplica ese umbral al test y se compara con: no llamar a nadie (beneficio=0), llamar a todos y usar el umbral por defecto
-    #Beneficios expresados por cada 1000 clientes de la lista
-    
-    y_test= np.asarray(y_test)
-    n_test= len(y_test)
-    per_1000= 1000/n_test
 
-    oof, rows= {}, []
+def profit_analysis(models: dict, X_train, y_train, X_test, y_test, best_name: str = "RandomForest",
+                    benefit: float = BENEFIT_PER_SUBSCRIPTION, cost: float = COST_PER_CALL,
+                    label: str = "base") -> pd.DataFrame:
+    """
+    Análisis del umbral con costes.
+      1. Para cada modelo se eligen el umbral que maximiza el beneficio neto con predicciones
+         out-of-fold en TRAIN (así el test sigue sin usarse para decidir).
+      2. Se aplica ese umbral al test y se compara con: no llamar a nadie (beneficio 0),
+         llamar a todos y usar el umbral por defecto 0,5.
+    Las probabilidades de modelos con class_weight="balanced" no están calibradas, por eso el umbral
+    óptimo no coincide con la fórmula teórica coste/beneficio y se busca empíricamente.
+    Beneficios expresados por cada 1.000 clientes de la lista.
+    """
+    y_test = np.asarray(y_test)
+    n_test = len(y_test)
+    per_1000 = 1000 / n_test
+
+    oof, rows = {}, []
     for name, pipe in models.items():
-        if name=="Dummy":
+        if name == "Dummy":
             continue
-        oof[name]= _oof_proba(pipe, X_train, y_train)
-        proba_test=pipe.predict_proba(X_test)[:,1]
-        best_t= THRESHOLDS[int(np.argmax(_profit_curve(y_train, oof[name], benefit, cost)))]
+        oof[name] = _oof_proba(pipe, X_train, y_train)
+        proba_test = pipe.predict_proba(X_test)[:, 1]
+        best_t = THRESHOLDS[int(np.argmax(_profit_curve(y_train, oof[name], benefit, cost)))]
 
-        for regla, t in [("umbral optimo", best_t), ("umbral 0,5 (por defecto)", 0,5)]:
-            called=proba_test >=t
-            tp=int(y_test[called].sum())
+        for regla, t in [("umbral óptimo (elegido en train)", best_t), ("umbral 0,5 (por defecto)", 0.5)]:
+            called = proba_test >= t
+            tp = int(y_test[called].sum())
             rows.append({
                 "Modelo": name,
                 "Regla": regla,
@@ -149,32 +169,32 @@ def profit_analysis(models:dict, X_train, y_train, X_test, y_test, best_name: st
                 "Llamadas": int(called.sum()),
                 "Beneficio_por_1000": _profit(y_test, called, benefit, cost) * per_1000,
             })
-        
-    for nombre, called in [("llamar a todos", np.ones(n_test, dtype=bool)), ("no llamar a nadie", np.zeros(n_test, dtype=bool))]:
-            tp=int(y_test[called].sum())
-            rows.append({
-                "Modelo": "-", "Regla": nombre, "Umbral": np.nan,
+
+    for nombre, called in [("llamar a todos", np.ones(n_test, dtype=bool)),
+                           ("no llamar a nadie", np.zeros(n_test, dtype=bool))]:
+        tp = int(y_test[called].sum())
+        rows.append({
+            "Modelo": "-", "Regla": nombre, "Umbral": np.nan,
             "Pct_clientes_llamados": 100 * called.mean(),
             "Precision": tp / called.sum() if called.sum() else np.nan,
             "Recall": tp / y_test.sum(),
             "Contrataciones_captadas": tp, "Llamadas": int(called.sum()),
             "Beneficio_por_1000": _profit(y_test, called, benefit, cost) * per_1000,
-            })
+        })
 
-    res= pd.DataFrame(rows)
-    res.to_csv(TABLE_DIR/f"umbral costes_{label}.csv", index=False)
-    print(f"\nUmbral con costes (llamada={cost}, contratación={benefit}):")
+    res = pd.DataFrame(rows)
+    res.to_csv(TABLE_DIR / f"umbral_costes_{label}.csv", index=False)
+    print(f"\nUmbral con costes (llamada = {cost}, contratación = {benefit}):")
     print(res.round(3).to_string(index=False))
 
-    #Sensibilidad a la relacion beneficio/coste para el mejor modelo
-    pipe=models[best_name]
-    proba_test=pipe.predict_proba(X_test)[:,1]
-    sens=[]
-
+    # Sensibilidad a la relación beneficio/coste para el mejor modelo
+    pipe = models[best_name]
+    proba_test = pipe.predict_proba(X_test)[:, 1]
+    sens = []
     for ratio in BENEFIT_RATIOS:
-        t= THRESHOLDS[int(np.argmax(_profit_curve(y_train, oof[best_name], ratio*cost, cost)))]
-        called=proba_test >= t
-        tp= int(y_test[called].sum())
+        t = THRESHOLDS[int(np.argmax(_profit_curve(y_train, oof[best_name], ratio * cost, cost)))]
+        called = proba_test >= t
+        tp = int(y_test[called].sum())
         sens.append({
             "Beneficio/coste": ratio,
             "Umbral_optimo": t,
@@ -184,51 +204,56 @@ def profit_analysis(models:dict, X_train, y_train, X_test, y_test, best_name: st
             "Beneficio_por_1000": _profit(y_test, called, ratio * cost, cost) * per_1000,
             "Beneficio_llamar_a_todos_por_1000": _profit(y_test, np.ones(n_test, dtype=bool), ratio * cost, cost) * per_1000,
         })
-        sens= pd.DataFrame(sens)
-        sens.to_csv(TABLE_DIR /f"umbral_sensibilidad_{label}.csv", index=False)
-        print(f"\nSensibilidad a beneficio/coste ({best_name}):")
-        print(sens.round(3).to_string(index=False))
+    sens = pd.DataFrame(sens)
+    sens.to_csv(TABLE_DIR / f"umbral_sensibilidad_{label}.csv", index=False)
+    print(f"\nSensibilidad a beneficio/coste ({best_name}):")
+    print(sens.round(3).to_string(index=False))
 
-        #Figura: beneficio neto frente al umbral (mejor modelo), OOF-train y test
-        t_opt= THRESHOLDS[int(np.argmax(_profit_curve(y_train, oof[best_name], benefit, cost)))]
-        fig, ax= plt.subplots(figsize=(7.5, 4.5))
-        ax.plot(THRESHOLDS, _profit_curve(y_train, oof[best_name], benefit, cost)*1000/len(y_train), label="Train (out of fold)")
-        ax.plot(THRESHOLDS, _profit_curve(y_test, proba_test, benefit, cost)*per_1000, label="Test")
-        ax.axvline(t_opt, color="gray", linestyle="--", label=f"Umbral elegido ({t_opt:.2f})")
-        ax.axhline(0, color="black", linewidth=0.8)
-        ax.set(title=f"Beneficio neto según el umbral ({best_name})", xlabel="Umbral de probabilidad", ylabel="Beneficio neto por 1000 clientes")
-        ax.legend()
-        plt.tight_layout()
-        plt.savefig(FIG_DIR / f"umbral_costes_{label}.png", dpi=150)
-        plt.close()
-        return res
+    # Figura: beneficio neto frente al umbral (mejor modelo), OOF-train y test
+    t_opt = THRESHOLDS[int(np.argmax(_profit_curve(y_train, oof[best_name], benefit, cost)))]
+    fig, ax = plt.subplots(figsize=(7.5, 4.5))
+    ax.plot(THRESHOLDS, _profit_curve(y_train, oof[best_name], benefit, cost) * 1000 / len(y_train),
+            label="Train (out-of-fold)")
+    ax.plot(THRESHOLDS, _profit_curve(y_test, proba_test, benefit, cost) * per_1000, label="Test")
+    ax.axvline(t_opt, color="gray", linestyle="--", label=f"Umbral elegido ({t_opt:.2f})")
+    ax.axhline(0, color="black", linewidth=0.8)
+    ax.set(title=f"Beneficio neto según el umbral ({best_name})", xlabel="Umbral de probabilidad",
+           ylabel="Beneficio neto por 1.000 clientes")
+    ax.legend()
+    plt.tight_layout()
+    plt.savefig(FIG_DIR / f"umbral_costes_{label}.png", dpi=150)
+    plt.close()
+    return res
 
 
-    
+# Curva de ganancia acumulada
+
+
 def _gains_curve(y_true, proba):
-
-    #Puntos al llamar en orden decreciente de probabilidad. Se calcula con roc_curve para tratar bien los empates.
-
-    y_true= np.asarray(y_true)
-    p, n= y_true.sum(), (1-y_true).sum()
+    """
+    Puntos al llamar en orden decreciente de probabilidad. Se calcula con roc_curve para tratar bien los empates
+    """
+    y_true = np.asarray(y_true)
+    p, n = y_true.sum(), (1 - y_true).sum()
     fpr, tpr, _ = roc_curve(y_true, proba)
-    return (tpr*p+fpr*n)/(p+n), tpr
+    return (tpr * p + fpr * n) / (p + n), tpr
 
-def plot_cumulative_gains(models: dict, X_test, y_test, label: str="base") -> pd.DataFrame:
-    #Curva de ganacia acumulada de cada modelo y tabla con el % de contrataciones captado
-    y_test= np.asarray(y_test)
-    base= y_test.mean()
 
-    fig, ax= plt.subplots(figsize=(7,5))
-    rows=[]
-    for name, pipe in models.item():
-        if name=="Dummy":
+def plot_cumulative_gains(models: dict, X_test, y_test, label: str = "base") -> pd.DataFrame:
+    """Curva de ganancia acumulada de cada modelo y tabla con el % de contrataciones captado."""
+    y_test = np.asarray(y_test)
+    base = y_test.mean()
+
+    fig, ax = plt.subplots(figsize=(7, 5))
+    rows = []
+    for name, pipe in models.items():
+        if name == "Dummy":
             continue
-        x,y=_gains_curve(y_test, pipe.predict_proba(X_test)[:,1])
-        ax.plot(100*x, 100*y, label=name)
-        row={"Modelo":name}
+        x, y = _gains_curve(y_test, pipe.predict_proba(X_test)[:, 1])
+        ax.plot(100 * x, 100 * y, label=name)
+        row = {"Modelo": name}
         for g in GAIN_POINTS:
-            row[f"Top_{int(g*100)}%"]= 100*float(np.interp(g,x,y))
+            row[f"Top_{int(g * 100)}%"] = 100 * float(np.interp(g, x, y))
         rows.append(row)
 
     ax.plot([0, 100], [0, 100], color="gray", linestyle="--", label="Azar")
@@ -246,11 +271,13 @@ def plot_cumulative_gains(models: dict, X_test, y_test, label: str="base") -> pd
     print(gains.round(1).to_string())
     return gains
 
-#INTERPRETACION DE LOS MODELOS
+
+
+# Interpretación de los modelos
+
+
 def _clean_feature_name(name: str) -> str:
-
-    #limpiar los nombres (num__age -> age)....
-
+    """'num__age' -> 'age'"""
     if name.startswith("num__"):
         return name[len("num__"):]
     name = name[len("cat__"):]
@@ -258,12 +285,13 @@ def _clean_feature_name(name: str) -> str:
         if name.startswith(col + "_"):
             return f"{col} = {name[len(col) + 1:]}"
     return name
-    
+
 
 def interpret_logreg(pipe, top: int = 10, label: str = "base") -> pd.DataFrame:
-
-    #coeficientes de la regresion logistica. Un coeficiente positivo aumenta la probabilidad de contratar
-    
+    """
+    Coeficientes de la Regresión Logística
+    Un coeficiente positivo aumenta la probabilidad de contratar
+    """
     names = [_clean_feature_name(n) for n in pipe.named_steps["prep"].get_feature_names_out()]
     coefs = pipe.named_steps["clf"].coef_[0]
     df = pd.DataFrame({"variable": names, "coeficiente": coefs, "odds_ratio": np.exp(coefs)})
@@ -284,10 +312,11 @@ def interpret_logreg(pipe, top: int = 10, label: str = "base") -> pd.DataFrame:
     print(f"\nRegresión Logística: coeficientes más negativos\n{df.tail(top).round(3).to_string(index=False)}")
     return df
 
-def interpret_rf_permutation(pipe, X_test, y_test, n_repeats: int = 10, label: str = "base") -> pd.DataFrame:
 
-    #importancia por permutacion del Random Forest sobre test
-    
+def interpret_rf_permutation(pipe, X_test, y_test, n_repeats: int = 10, label: str = "base") -> pd.DataFrame:
+    """
+    Importancia por permutación del Random Forest sobre test
+    """
     r = permutation_importance(pipe, X_test, y_test, scoring="average_precision",
                                n_repeats=n_repeats, random_state=RANDOM_STATE, n_jobs=1)
     df = pd.DataFrame({
@@ -308,10 +337,9 @@ def interpret_rf_permutation(pipe, X_test, y_test, n_repeats: int = 10, label: s
     print(f"\nRandom Forest: importancia por permutación\n{df.round(4).to_string(index=False)}")
     return df
 
-def run_business_analysis(models: dict, X_train, y_train, X_test, y_test, label: str = "base") -> None:
 
-    #ejecuta el analisis de umbral con costes, la curva de ganancia y la interpretación de modelos
-    
+def run_business_analysis(models: dict, X_train, y_train, X_test, y_test, label: str = "base") -> None:
+    """Ejecuta el análisis de umbral con costes, la curva de ganancia y la interpretación de modelos."""
     profit_analysis(models, X_train, y_train, X_test, y_test, label=label)
     plot_cumulative_gains(models, X_test, y_test, label=label)
     interpret_logreg(models["LogReg"], label=label)

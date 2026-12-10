@@ -160,7 +160,7 @@ def summarize_segments(X_train: pd.DataFrame, y_train: pd.Series, clusters_train
         ("job", "retired", "pct_retired"),
         ("job", "student", "pct_student"),
     ]:
-        summary[name]= df.groupby("segmento"[col].apply(lambda s, v=val: (s==v).mean()))
+        summary[name] = df.groupby("segmento")[col].apply(lambda s, v=val: (s == v).mean())
 
     summary.to_csv(TABLE_DIR / "resumen_segmentos.csv")
     print(summary[["n_clientes", "tasa_contratacion", "edad_media", "pct_contactado_antes"]].round(3))
