@@ -1,26 +1,29 @@
 """
-Evaluación de los modelos en el conjunto de test (que no se ha usado para nada antes).
+Evaluation of the models on the test set (which is not used for anything before this).
 
-Métricas:
-  - ROC-AUC: capacidad del modelo para ordenar clientes (los que contratan por encima de los que no).
-  - PR-AUC (average precision): igual, pero centrada en la clase positiva; más informativa
-    que ROC-AUC con un 11 % de positivos.
-  - Precisión, recall y F1 con el umbral por defecto (0,5).
-  - El accuracy se muestra solo para enseñar que es engañoso (el Dummy saca ~89 %).
+Metrics:
+  - ROC-AUC: how well the model ranks clients (subscribers above non-subscribers).
+  - PR-AUC (average precision): same idea but focused on the positive class; more useful
+    than ROC-AUC when only 11 % are positive.
+  - Precision, recall and F1 with the default threshold (0.5).
+  - Accuracy is only reported to show that it is misleading (the Dummy gets ~89 %).
 
-Análisis de negocio (run_business_analysis):
-  - profit_analysis(): elige el umbral de decisión que da más beneficio con unos costes supuestos.
-    El umbral se ELIGE con predicciones de validación cruzada sobre train (cross_val_predict),
-    así el test no se usa para decidir nada, y después se EVALÚA en test.
-  - plot_cumulative_gains(): curva de ganancia acumulada ("llamando al X % de clientes se capta
-    el Y % de las contrataciones").
-  - interpret_logreg() e interpret_rf_permutation(): coeficientes de la Regresión Logística e
-    importancia por permutación del Random Forest.
+Business analysis (run_business_analysis):
+  - profit_analysis(): picks the decision threshold that gives the highest profit under
+    some assumed costs. The threshold is CHOSEN with cross-validated predictions on train
+    (cross_val_predict), so the test set is not used to decide anything, and then it is
+    EVALUATED on test.
+  - plot_cumulative_gains(): cumulative gains curve ("calling X % of the clients we get
+    Y % of the subscriptions").
+  - interpret_logreg() and interpret_rf_permutation(): Logistic Regression coefficients and
+    Random Forest permutation importance. Permutation importance is computed on test only
+    to interpret the model, it is not used to select anything.
 
-Costes: son valores ILUSTRATIVOS (unidades arbitrarias): una llamada cuesta 1 y cada depósito
-contratado aporta 5. Solo importa la proporción beneficio/coste; por eso se prueba también 3 y 10.
-Con 5/1, llamar a un cliente solo compensa si su probabilidad de contratar supera 1/5 = 20 %,
-que está por encima de la tasa media (11,3 %): llamar a todos pierde dinero y el modelo aporta valor.
+Costs: the values are ILLUSTRATIVE (arbitrary units): a call costs 1 and each subscription
+brings 5. Only the ratio matters, so we also try 3 and 10.
+With 5/1, a call only pays off if the client's probability of subscribing is above
+1/5 = 20 %, which is higher than the average rate (11.3 %): calling everyone loses money
+and the model adds value.
 """
 
 import matplotlib.pyplot as plt

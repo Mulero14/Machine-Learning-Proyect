@@ -1,22 +1,24 @@
 """
-Modelos supervisados para predecir si un cliente contratará el depósito ('target').
+Supervised models to predict whether a client will subscribe the deposit ('target').
 
-Modelos comparados:
-  - Dummy (referencia): siempre predice "no contrata". Sirve para demostrar que el
-    accuracy no es una métrica válida con clases desequilibradas (acertaría ~89 % sin aprender).
-  - Regresión Logística: modelo lineal, muy interpretable (coeficientes).
-  - CART (árbol de decisión): no lineal e interpretable (se puede dibujar).
-  - Random Forest: conjunto de 200 árboles, normalmente más preciso pero menos interpretable.
+Models we compare:
+  - Dummy (baseline): always predicts "no". It shows why accuracy is not a good metric
+    with imbalanced classes (it gets ~89 % without learning anything).
+  - Logistic Regression: linear and very easy to interpret (coefficients).
+  - CART (decision tree): non-linear, also interpretable (we can draw it).
+  - Random Forest: 200 trees, usually more accurate but harder to interpret.
 
-Hiperparámetros: se ajustan con GridSearchCV + validación cruzada estratificada de 5 particiones,
-SOLO con los datos de train. Métrica de selección: average precision (área bajo la curva
-precisión-recall), adecuada cuando la clase positiva es minoritaria (~11 %).
+Hyperparameters are tuned with GridSearchCV and 5-fold stratified cross-validation,
+using ONLY the training set. We optimise average precision (area under the
+precision-recall curve) because the positive class is small (~11 %).
 
-Experimentos (se lanzan desde main.py):
-  - E1: con vs. sin 'duration'  -> mide el tamaño de la fuga de información.
-  - E2: con vs. sin el segmento de K-Means como variable -> add_segment_feature().
-  - E3: sensibilidad del CART a max_depth -> plot_cart_depth_sensitivity() (sesgo vs. varianza).
-Además, plot_shallow_cart() dibuja un árbol de profundidad 3 para interpretar las reglas.
+Experiments (run from main.py):
+  - E1: with vs. without 'duration' -> how big the data leakage is.
+  - E2: with vs. without the K-Means segment as a feature -> add_segment_feature().
+    Note: K-Means is fitted once on the whole training set, before the CV folds. It never
+    sees the target, so this small leak should not change the results.
+  - E3: how CART changes with max_depth -> plot_cart_depth_sensitivity() (bias vs. variance).
+plot_shallow_cart() also draws a depth-3 tree so we can read its rules.
 """
 
 import matplotlib.pyplot as plt

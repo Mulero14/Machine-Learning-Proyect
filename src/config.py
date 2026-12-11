@@ -1,6 +1,6 @@
 """
-Configuración común del proyecto: semilla, rutas y parámetros generales.
-Todos los módulos importan de aquí para que los valores sean siempre los mismos.
+Shared settings for the whole project: random seed, paths and split / CV parameters.
+Every module imports from here so we always use the same values.
 """
 
 from pathlib import Path

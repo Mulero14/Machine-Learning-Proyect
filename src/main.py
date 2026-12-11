@@ -1,18 +1,18 @@
 """
-Ejecuta el proyecto completo de principio a fin:
-  1. Carga y limpieza de datos.
-  2. División train/test (antes de ajustar nada).
-  3. Segmentación de clientes con K-Means (ajustada solo con train).
-  4. Entrenamiento de modelos supervisados con GridSearchCV (solo train).
-  5. Evaluación final en test.
-  6. Análisis de negocio: umbral con costes, curva de ganancia e interpretación.
-  7. Experimento E1: con vs. sin 'duration' (fuga de información).
-  8. Experimento E2: con vs. sin el segmento de K-Means como variable.
-  9. Experimento E3: sensibilidad del CART a max_depth + árbol de profundidad 3.
+Runs the whole project from start to finish:
+  1. Load and clean the data.
+  2. Train/test split (before fitting anything).
+  3. Client segmentation with K-Means (fitted only on train).
+  4. Train the supervised models with GridSearchCV (train only).
+  5. Final evaluation on test.
+  6. Business analysis: threshold with costs, gains curve and model interpretation.
+  7. Experiment E1: with vs. without 'duration' (data leakage).
+  8. Experiment E2: with vs. without the K-Means segment as a feature.
+  9. Experiment E3: CART sensitivity to max_depth + depth-3 tree.
 
-Uso (desde la carpeta raíz del proyecto):
+Usage (from the project root folder):
     python src/main.py
-Tarda unos minutos (el ajuste de hiperparámetros se repite para la base, E1 y E2).
+It takes a few minutes (the hyperparameter search is repeated for the base model, E1 and E2).
 """
 
 import numpy as np

@@ -1,20 +1,20 @@
 """
-Carga, limpieza y preparación del dataset Bank Marketing (UCI, bank-additional-full).
+Loading, cleaning and preparing the Bank Marketing dataset (UCI, bank-additional-full).
 
-Decisiones de preprocesado (cada una se justifica en la memoria, sección "Metodología y datos"):
-  1. Se eliminan las filas duplicadas.
-  2. Se elimina 'duration' (duración de la última llamada): solo se conoce DESPUÉS de llamar,
-     así que usarla para decidir a quién llamar sería fuga de información (data leakage).
-     La documentación oficial del dataset recomienda descartarla para modelos realistas.
-  3. 'pdays' (días desde el último contacto) vale 999 en el ~96 % de los casos ("nunca contactado").
-     Se sustituye por un indicador binario 'was_previously_contacted' y se elimina 'pdays'.
-  4. 'default' tiene solo 3 "yes" frente a ~8.600 "unknown": la categoría "yes" no aporta nada.
-     Se sustituye por un indicador binario 'default_unknown' (1 si el valor es "unknown").
-  5. El resto de "unknown" (job, marital, education, housing, loan) se mantiene como una
-     categoría propia: el hecho de que falte el dato puede ser informativo, e imputar con la
-     moda introduciría un sesgo. El OneHotEncoder la trata como una categoría más.
-  6. La división train/test (80/20, estratificada) se hace ANTES de ajustar nada
-     (imputación, escalado, K-Means, modelos) para evitar fugas del conjunto de test.
+Preprocessing decisions (each one is explained in the report, section 2.3):
+  1. Duplicated rows are removed.
+  2. 'duration' is dropped. We only know how long the call was AFTER calling, so using it
+     to decide whom to call would be data leakage. The dataset documentation also says
+     to drop it if you want a realistic model.
+  3. 'pdays' is 999 ("never contacted") in about 96 % of the rows, so it is not really a
+     number. We replace it with a 0/1 flag 'was_previously_contacted' and drop 'pdays'.
+  4. 'default' has only 3 "yes" against ~8,600 "unknown", so "yes" is useless.
+     We replace it with a 0/1 flag 'default_unknown'.
+  5. The other "unknown" values (job, marital, education, housing, loan) are kept as their
+     own category. The missing value itself seems to carry information, and filling it with
+     the mode would just invent data. OneHotEncoder treats it like any other category.
+  6. The 80/20 stratified train/test split is done BEFORE fitting anything (scaling,
+     K-Means, models), so nothing from the test set leaks into training.
 """
 
 import pandas as pd

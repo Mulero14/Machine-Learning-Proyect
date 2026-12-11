@@ -1,24 +1,24 @@
 """
-Segmentación no supervisada de clientes: preprocesado + K-Means, visualización con PCA.
+Unsupervised client segmentation: preprocessing + K-Means, plotted in 2D with PCA.
 
-Decisiones:
-  - K-Means se ajusta SOLO con los datos de entrenamiento; a los clientes de test se les
-    asigna segmento con .predict(). Así el segmento puede usarse como variable en los
-    modelos supervisados (experimento E2) sin fuga de información.
-  - Solo se usan variables del PERFIL del cliente. Se excluyen las variables
-    macroeconómicas (si se incluyen, los grupos separan el momento económico, no tipos
-    de cliente) y las de la campaña actual.
-  - Las variables binarias (0/1) NO se estandarizan: si se escalan, un indicador raro como
-    'was_previously_contacted' (3,6 % de unos) toma valores de ~5 y domina la distancia;
-    K-Means acababa separando simplemente "contactado antes / no contactado".
+Main decisions:
+  - K-Means is fitted ONLY on the training set. Test clients just get assigned to the
+    closest segment with .predict(), so we can use the segment as a feature later
+    (experiment E2) without leakage.
+  - We only use client PROFILE variables. We leave out the economic variables (with them
+    the groups just split the calls by date, not by type of client) and the variables
+    of the current campaign.
+  - The 0/1 variables are NOT standardised. When we scaled them, a rare flag like
+    'was_previously_contacted' (3.6 % ones) got values around 5 and dominated the
+    distance, so K-Means basically separated "contacted before" vs "not contacted".
 
-Elección de k: el silhouette es bajo para todos los k (~0,12-0,17), es decir, los clientes
-no forman grupos muy separados. El máximo está en k=2, pero esos dos grupos tienen la misma
-tasa de contratación (11 %) y no aportan nada. Se usa K_FINAL = 4: está en la zona del codo
-y da grupos fáciles de interpretar y con tasas de contratación distintas.
+Choosing k: the silhouette is low for every k (~0.12-0.17), so the clients don't form
+well separated groups. The best silhouette is at k=2, but both groups have the same
+subscription rate (11 %), so they don't tell us anything. We use K_FINAL = 4: it is in
+the elbow zone and the groups are easy to describe and have different subscription rates.
 
-Para comprobar que esas diferencias de tasa entre segmentos no son casualidad se usa un test
-chi-cuadrado de independencia (segmento vs. contrata sí/no) en train y en test.
+To check that the differences between segments are not just chance we run a chi-square
+test of independence (segment vs. subscribed yes/no) on train and on test.
 """
 
 import matplotlib.pyplot as plt
